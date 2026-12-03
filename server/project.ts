@@ -652,7 +652,14 @@ export async function readProjectPullRequest(
   const cwd = await resolveAgentCwd(paseo, agentId);
   // A target that names its repository needs no checkout: gh reads it from anywhere.
   const named = target.kind === "number" && target.repo !== null;
-  if (!cwd && !named) return demoPullRequest();
+  if (!cwd && target.kind === "branch") return demoPullRequest();
+  if (!cwd && target.kind === "number" && target.repo === null) {
+    const number = target.number;
+    return failure(
+      "no-environment",
+      `This agent has no workspace to read pull request #${number} from; name its repository, as in "owner/repo#${number}"`,
+    );
+  }
 
   let gitInfo: { branch: string | null; base: string } | null = null;
   if (cwd && !named) {
@@ -677,7 +684,8 @@ export async function readProjectPullRequest(
         "--json",
         "number,title,url,state,isDraft,baseRefName,headRefName,reviewDecision,reviewRequests,mergeStateStatus,statusCheckRollup,updatedAt,autoMergeRequest",
       ],
-      { cwd: cwd ?? undefined, timeout: 10_000 },
+      // A named repository is read without the workspace, which may be gone.
+      { cwd: named ? undefined : (cwd ?? undefined), timeout: 10_000 },
     );
     const pr = JSON.parse(stdout) as Record<string, unknown>;
     const rawState = String(pr.state ?? "OPEN").toUpperCase();

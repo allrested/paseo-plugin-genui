@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePullRequestTarget } from "./core/project";
+import { MAX_PULL_REQUEST_TARGET, parsePullRequestTarget } from "./core/project";
 
 describe("parsePullRequestTarget", () => {
   it("reads an omitted or blank target as the current branch", () => {
@@ -26,12 +26,25 @@ describe("parsePullRequestTarget", () => {
       "https://github.com/acme/worker/pull/142",
       "https://github.com/acme/worker/pull/142/files",
       "https://github.com/acme/worker/pull/142#issuecomment-1",
+      "HTTPS://GitHub.com/acme/worker/pull/142",
     ]) {
+      // The host stays, so a daemon with GH_HOST set still reads github.com.
       expect(parsePullRequestTarget(value)).toEqual({
         ok: true,
-        value: { kind: "number", number: 142, repo: "acme/worker" },
+        value: { kind: "number", number: 142, repo: "github.com/acme/worker" },
       });
     }
+  });
+
+  it("refuses a target longer than the RPC accepts", () => {
+    const url = "https://github.com/acme/worker/pull/142";
+    const longest = `${url}#${"a".repeat(MAX_PULL_REQUEST_TARGET - url.length - 1)}`;
+    expect(longest.length).toBe(MAX_PULL_REQUEST_TARGET);
+    expect(parsePullRequestTarget(longest).ok).toBe(true);
+    expect(parsePullRequestTarget(`${longest}a`)).toEqual({
+      ok: false,
+      error: `PullRequest target must be at most ${MAX_PULL_REQUEST_TARGET} characters`,
+    });
   });
 
   it("keeps the host of a GitHub Enterprise URL", () => {

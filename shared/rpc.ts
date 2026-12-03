@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { EnvironmentDetailResult } from "./core/environments";
 import {
   MAX_PATH_FILTERS,
+  MAX_PULL_REQUEST_TARGET,
   MAX_THREAD_IDS,
   type ChangesResult,
   type CommitsResult,
@@ -200,7 +201,7 @@ export const projectCommitsRpc = defineRpc({
 
 export const projectPullRequestRpc = defineRpc({
   name: "genui.project_pull_request",
-  input: z.object({ agentId: agentIdSchema, target: z.string().max(500).nullish() }),
+  input: z.object({ agentId: agentIdSchema, target: z.string().max(MAX_PULL_REQUEST_TARGET).nullish() }),
   output: z.custom<PullRequestResult>(),
 });
 
