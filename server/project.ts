@@ -27,6 +27,7 @@ import {
   type ProjectResult,
   type PullRequestInfo,
   type PullRequestResult,
+  type PullRequestTarget,
   type ThreadDisplayStatus,
   type ThreadInfo,
   type ThreadsResult,
@@ -642,13 +643,29 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
   };
 }
 
-export async function readProjectPullRequest(paseo: PaseoApi, agentId: string): Promise<PullRequestResult> {
+export async function readProjectPullRequest(
+  paseo: PaseoApi,
+  agentId: string,
+  target: PullRequestTarget = { kind: "branch" },
+): Promise<PullRequestResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoPullRequest();
   const cwd = await resolveAgentCwd(paseo, agentId);
-  if (!cwd) return demoPullRequest();
+  // A target that names its repository needs no checkout: gh reads it from anywhere.
+  const named = target.kind === "number" && target.repo !== null;
+  if (!cwd && !named) return demoPullRequest();
 
-  const gitInfo = await detectGitBranches(cwd);
-  if (!gitInfo.ok) return gitInfo;
+  let gitInfo: { branch: string | null; base: string } | null = null;
+  if (cwd && !named) {
+    const detected = await detectGitBranches(cwd);
+    if (!detected.ok) return detected;
+    gitInfo = detected;
+  }
+  const selector =
+    target.kind === "branch"
+      ? []
+      : target.repo === null
+        ? [String(target.number)]
+        : [String(target.number), "--repo", target.repo];
 
   try {
     const { stdout } = await execFileAsync(
@@ -656,10 +673,11 @@ export async function readProjectPullRequest(paseo: PaseoApi, agentId: string): 
       [
         "pr",
         "view",
+        ...selector,
         "--json",
         "number,title,url,state,isDraft,baseRefName,headRefName,reviewDecision,reviewRequests,mergeStateStatus,statusCheckRollup,updatedAt,autoMergeRequest",
       ],
-      { cwd, timeout: 10_000 },
+      { cwd: cwd ?? undefined, timeout: 10_000 },
     );
     const pr = JSON.parse(stdout) as Record<string, unknown>;
     const rawState = String(pr.state ?? "OPEN").toUpperCase();
@@ -720,14 +738,14 @@ export async function readProjectPullRequest(paseo: PaseoApi, agentId: string): 
 
     return {
       ok: true,
-      branch: gitInfo.branch,
+      branch: gitInfo?.branch ?? null,
       pullRequest: {
         number: Number(pr.number) || 0,
         title: String(pr.title ?? ""),
         url: String(pr.url ?? ""),
         state,
-        baseRef: String(pr.baseRefName ?? gitInfo.base),
-        headRef: String(pr.headRefName ?? gitInfo.branch ?? ""),
+        baseRef: String(pr.baseRefName ?? gitInfo?.base ?? ""),
+        headRef: String(pr.headRefName ?? gitInfo?.branch ?? ""),
         checks: { state: checksState, passed, failed, pending, total },
         review: { state: reviewState, requests: reviewRequests },
         mergeability,
@@ -739,9 +757,13 @@ export async function readProjectPullRequest(paseo: PaseoApi, agentId: string): 
       fetchedAt: Date.now(),
     };
   } catch {
+    if (target.kind === "number") {
+      const name = `${target.repo ?? ""}#${target.number}`;
+      return failure("not-found", `gh couldn't read pull request ${name}: it may not exist, or gh isn't signed in for it`);
+    }
     return {
       ok: true,
-      branch: gitInfo.branch,
+      branch: gitInfo?.branch ?? null,
       pullRequest: null,
       fetchedAt: Date.now(),
     };
@@ -1010,7 +1032,7 @@ export function createProjectReader(
       case "commits":
         return readProjectCommits(paseo, agentId);
       case "pullRequest":
-        return readProjectPullRequest(paseo, agentId);
+        return readProjectPullRequest(paseo, agentId, request.target);
       case "threads":
         return readProjectThreads(paseo, agentId, request.ids);
       case "environments":

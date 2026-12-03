@@ -45,6 +45,48 @@ export function parseChangesTarget(value: unknown): Parsed<ChangesTarget> {
   };
 }
 
+/** Which pull request PullRequest shows. */
+export type PullRequestTarget =
+  /** The pull request of the checkout's current branch. */
+  | { readonly kind: "branch" }
+  /** A numbered pull request; `repo` is `owner/repo` (or `host/owner/repo`), null for the checkout's repository. */
+  | { readonly kind: "number"; readonly number: number; readonly repo: string | null };
+
+const PR_NUMBER = /^#?(\d{1,9})$/;
+const PR_REPO_NUMBER = /^([\w.-]+\/[\w.-]+)#(\d{1,9})$/;
+const PR_URL = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d{1,9})(?:[/?#].*)?$/;
+
+/** `target` as written: omitted, a number (`12`, `"#12"`), `"owner/repo#12"`, or a pull request URL. */
+export function parsePullRequestTarget(value: unknown): Parsed<PullRequestTarget> {
+  if (value === undefined || value === null) return { ok: true, value: { kind: "branch" } };
+  const written = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : null;
+  if (written === "") return { ok: true, value: { kind: "branch" } };
+  if (written !== null) {
+    const bare = PR_NUMBER.exec(written);
+    if (bare) return pullRequestNumber(Number(bare[1]), null, value);
+    const scoped = PR_REPO_NUMBER.exec(written);
+    if (scoped) return pullRequestNumber(Number(scoped[2]), scoped[1]!, value);
+    const url = PR_URL.exec(written);
+    if (url) {
+      const repo = url[1]!.toLowerCase() === "github.com" ? url[2]! : `${url[1]}/${url[2]}`;
+      return pullRequestNumber(Number(url[3]), repo, value);
+    }
+  }
+  return pullRequestTargetError(value);
+}
+
+function pullRequestNumber(number: number, repo: string | null, value: unknown): Parsed<PullRequestTarget> {
+  if (number < 1) return pullRequestTargetError(value);
+  return { ok: true, value: { kind: "number", number, repo } };
+}
+
+function pullRequestTargetError(value: unknown): Parsed<PullRequestTarget> {
+  return {
+    ok: false,
+    error: `PullRequest target must be omitted, a number, "owner/repo#12" or a pull request URL, not ${JSON.stringify(value)}`,
+  };
+}
+
 /**
  * `paths` as written: null (no filter) or the repository-relative paths and
  * directory prefixes to keep, without `./` or a trailing slash.
@@ -93,7 +135,7 @@ export function parseThreadIds(value: unknown): Parsed<readonly string[] | null>
 export type ProjectRequest =
   | { readonly kind: "changes"; readonly target: ChangesTarget; readonly paths: readonly string[] | null }
   | { readonly kind: "commits" }
-  | { readonly kind: "pullRequest" }
+  | { readonly kind: "pullRequest"; readonly target: PullRequestTarget }
   | { readonly kind: "threads"; readonly ids: readonly string[] | null }
   | { readonly kind: "environments" };
 

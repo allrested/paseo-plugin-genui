@@ -10,6 +10,7 @@ import {
   parseChangesTarget,
   parseCommitLimit,
   parsePathFilter,
+  parsePullRequestTarget,
   parseThreadIds,
   scopeLabel,
   threadStatusLabel,
@@ -246,21 +247,26 @@ export function Commits({ props }: { props: Props }) {
   );
 }
 
-export function PullRequest() {
+export function PullRequest({ props }: { props: Props }) {
   const { theme, agentId } = useUiRuntime();
   const projectRpc = useProjectRpc();
+  const rawTarget = optionalText(props.target);
+  const parsedTarget = parsePullRequestTarget(rawTarget);
   const [state, setState] = useState<PullRequestResult | null>(null);
 
   useEffect(() => {
+    if (!parsePullRequestTarget(rawTarget).ok) return;
     let live = true;
-    void projectRpc.pullRequest({ agentId: agentId ?? "gallery" }).then((res) => {
+    setState(null);
+    void projectRpc.pullRequest({ agentId: agentId ?? "gallery", target: rawTarget }).then((res) => {
       if (live) setState(res);
     });
     return () => {
       live = false;
     };
-  }, [agentId, projectRpc]);
+  }, [agentId, projectRpc, rawTarget]);
 
+  if (!parsedTarget.ok) return <ErrorLine message={parsedTarget.error} />;
   if (state === null) {
     return (
       <View style={{ padding: 10, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>

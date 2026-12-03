@@ -495,8 +495,9 @@ export const COMPONENTS = {
   },
   PullRequest: {
     group: "Project",
-    params: [],
-    summary: "this branch's pull request: state, checks, review",
+    params: [{ name: "target", kind: "string", optional: true }],
+    summary:
+      'a pull request: state, checks, review; target: omit for this branch\'s, or a number, "owner/repo#12" or a PR URL for another one',
   },
   Threads: {
     group: "Project",

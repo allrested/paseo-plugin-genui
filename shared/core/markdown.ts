@@ -70,6 +70,7 @@ import {
   checkCounts,
   MERGEABILITY_LABEL,
   parseChangesTarget,
+  parsePullRequestTarget,
   parseCommitLimit,
   parsePathFilter,
   parseThreadIds,
@@ -1116,8 +1117,10 @@ function projectRequest(node: UiNode): Parsed<ProjectRequest> | null {
     }
     case "Commits":
       return { ok: true, value: { kind: "commits" } };
-    case "PullRequest":
-      return { ok: true, value: { kind: "pullRequest" } };
+    case "PullRequest": {
+      const target = parsePullRequestTarget(props.target);
+      return target.ok ? { ok: true, value: { kind: "pullRequest", target: target.value } } : target;
+    }
     case "Threads": {
       const ids = parseThreadIds(props.ids);
       return ids.ok ? { ok: true, value: { kind: "threads", ids: ids.value } } : ids;

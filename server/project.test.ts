@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { detectGitBranches } from "./project";
+import { detectGitBranches, readProjectPullRequest } from "./project";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -77,5 +77,95 @@ describe("detectGitBranches", () => {
     git("checkout", "-q", "fix/thing");
     const info = await detectGitBranches(dir);
     expect(info.ok && info.base).toBe("main");
+  });
+});
+
+describe("readProjectPullRequest", () => {
+  const savedPath = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = savedPath;
+  });
+
+  /** A `gh` that records its arguments and working directory, then prints `json` (or fails when null). */
+  function fakeGh(json: string | null): { log: string } {
+    const bin = mkdtempSync(join(tmpdir(), "genui-gh-"));
+    dirs.push(bin);
+    const log = join(bin, "calls.log");
+    const body = json === null ? "exit 1" : `cat <<'JSON'\n${json}\nJSON`;
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$PWD" "$*" >> "${log}"\n${body}\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${savedPath}`;
+    return { log };
+  }
+
+  function paseoAt(cwd: string | null) {
+    return { agents: { ref: () => ({ current: () => (cwd === null ? null : { cwd }), refresh: async () => null }) } } as never;
+  }
+
+  const PR_JSON = JSON.stringify({
+    number: 7,
+    title: "Other repo change",
+    url: "https://github.com/acme/other/pull/7",
+    state: "OPEN",
+    isDraft: false,
+    baseRefName: "main",
+    headRefName: "feat/x",
+  });
+
+  it("reads a pull request of another repository without a git checkout", async () => {
+    const { log } = fakeGh(PR_JSON);
+    const cwd = mkdtempSync(join(tmpdir(), "genui-plain-"));
+    dirs.push(cwd);
+    const result = await readProjectPullRequest(paseoAt(cwd), "agent-other-repo", {
+      kind: "number",
+      number: 7,
+      repo: "acme/other",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      branch: null,
+      pullRequest: { number: 7, title: "Other repo change", baseRef: "main", headRef: "feat/x", state: "open" },
+    });
+    const [dir, args] = readFileSync(log, "utf8").trim().split("\n");
+    expect(dir).toBe(realpathSync(cwd));
+    expect(args).toMatch(/^pr view 7 --repo acme\/other --json /);
+  });
+
+  it("reads a numbered pull request of the checkout's own repository", async () => {
+    const { log } = fakeGh(PR_JSON);
+    const { dir } = repo();
+    const result = await readProjectPullRequest(paseoAt(dir), "agent-numbered", { kind: "number", number: 7, repo: null });
+    expect(result).toMatchObject({ ok: true, branch: "main", pullRequest: { number: 7 } });
+    expect(readFileSync(log, "utf8").trim().split("\n")[1]).toMatch(/^pr view 7 --json /);
+  });
+
+  it("keeps reading the current branch's pull request when no target is given", async () => {
+    const { log } = fakeGh(PR_JSON);
+    const { dir } = repo();
+    const result = await readProjectPullRequest(paseoAt(dir), "agent-branch");
+    expect(result).toMatchObject({ ok: true, branch: "main", pullRequest: { number: 7 } });
+    expect(readFileSync(log, "utf8").trim().split("\n")[1]).toMatch(/^pr view --json /);
+  });
+
+  it("says a named pull request couldn't be read instead of reporting none for the branch", async () => {
+    fakeGh(null);
+    const { dir } = repo();
+    const result = await readProjectPullRequest(paseoAt(dir), "agent-missing", {
+      kind: "number",
+      number: 99,
+      repo: "acme/other",
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason: "not-found",
+      message: "gh couldn't read pull request acme/other#99: it may not exist, or gh isn't signed in for it",
+    });
+  });
+
+  it("still fails for a bare number outside a git checkout", async () => {
+    fakeGh(PR_JSON);
+    const cwd = mkdtempSync(join(tmpdir(), "genui-plain-"));
+    dirs.push(cwd);
+    const result = await readProjectPullRequest(paseoAt(cwd), "agent-not-git", { kind: "number", number: 7, repo: null });
+    expect(result).toMatchObject({ ok: false, reason: "not-git" });
   });
 });

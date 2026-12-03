@@ -327,7 +327,7 @@ export function useProjectRpc() {
         blockKey: string | null;
         refresh: boolean;
       }): Promise<CommitsResult> => commits(input),
-      pullRequest: (input: { agentId: string }): Promise<PullRequestResult> => pullRequest(input),
+      pullRequest: (input: { agentId: string; target: string | null }): Promise<PullRequestResult> => pullRequest(input),
       threads: (input: { agentId: string; ids: string[] | null }): Promise<ThreadsResult> =>
         threads(input),
       environments: (input: { agentId: string }): Promise<EnvironmentsResult> =>

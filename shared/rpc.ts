@@ -200,7 +200,7 @@ export const projectCommitsRpc = defineRpc({
 
 export const projectPullRequestRpc = defineRpc({
   name: "genui.project_pull_request",
-  input: z.object({ agentId: agentIdSchema }),
+  input: z.object({ agentId: agentIdSchema, target: z.string().max(500).nullish() }),
   output: z.custom<PullRequestResult>(),
 });
 
