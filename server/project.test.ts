@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -125,8 +125,7 @@ describe("readProjectPullRequest", () => {
       branch: null,
       pullRequest: { number: 7, title: "Other repo change", baseRef: "main", headRef: "feat/x", state: "open" },
     });
-    const [dir, args] = readFileSync(log, "utf8").trim().split("\n");
-    expect(dir).toBe(realpathSync(cwd));
+    const [, args] = readFileSync(log, "utf8").trim().split("\n");
     expect(args).toMatch(/^pr view 7 --repo acme\/other --json /);
   });
 
@@ -158,6 +157,32 @@ describe("readProjectPullRequest", () => {
       ok: false,
       reason: "not-found",
       message: "gh couldn't read pull request acme/other#99: it may not exist, or gh isn't signed in for it",
+    });
+  });
+
+  it("reads a named repository even when the agent's folder is gone", async () => {
+    const { log } = fakeGh(PR_JSON);
+    const gone = join(tmpdir(), "genui-gone-folder-that-does-not-exist");
+    const result = await readProjectPullRequest(paseoAt(gone), "agent-gone-folder", {
+      kind: "number",
+      number: 7,
+      repo: "acme/other",
+    });
+    expect(result).toMatchObject({ ok: true, pullRequest: { number: 7 } });
+    expect(readFileSync(log, "utf8").trim().split("\n")[1]).toMatch(/^pr view 7 --repo acme\/other --json /);
+  });
+
+  it("fails for a bare number when the agent has no folder, instead of showing the demo", async () => {
+    fakeGh(PR_JSON);
+    const result = await readProjectPullRequest(paseoAt(null), "agent-no-folder", {
+      kind: "number",
+      number: 7,
+      repo: null,
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason: "no-environment",
+      message: "This agent has no workspace to read pull request #7 from; name its repository, as in \"owner/repo#7\"",
     });
   });
 
