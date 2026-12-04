@@ -41,10 +41,10 @@ describe("parsePullRequestTarget", () => {
     const longest = `${url}#${"a".repeat(MAX_PULL_REQUEST_TARGET - url.length - 1)}`;
     expect(longest.length).toBe(MAX_PULL_REQUEST_TARGET);
     expect(parsePullRequestTarget(longest).ok).toBe(true);
-    expect(parsePullRequestTarget(`${longest}a`)).toEqual({
-      ok: false,
-      error: `PullRequest target must be at most ${MAX_PULL_REQUEST_TARGET} characters`,
-    });
+    const tooLong = { ok: false, error: `PullRequest target must be at most ${MAX_PULL_REQUEST_TARGET} characters` };
+    expect(parsePullRequestTarget(`${longest}a`)).toEqual(tooLong);
+    // The client sends the target as written, so padding counts too.
+    expect(parsePullRequestTarget(`12${" ".repeat(MAX_PULL_REQUEST_TARGET - 1)}`)).toEqual(tooLong);
   });
 
   it("keeps the host of a GitHub Enterprise URL", () => {

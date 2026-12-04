@@ -62,11 +62,12 @@ const PR_URL = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d{1,9})(?:[/?#
 /** `target` as written: omitted, a number (`12`, `"#12"`), `"owner/repo#12"`, or a pull request URL. */
 export function parsePullRequestTarget(value: unknown): Parsed<PullRequestTarget> {
   if (value === undefined || value === null) return { ok: true, value: { kind: "branch" } };
-  const written = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : null;
-  if (written === "") return { ok: true, value: { kind: "branch" } };
-  if (written !== null && written.length > MAX_PULL_REQUEST_TARGET) {
+  // Measured as written, before trimming: that is the text the RPC receives.
+  if (typeof value === "string" && value.length > MAX_PULL_REQUEST_TARGET) {
     return { ok: false, error: `PullRequest target must be at most ${MAX_PULL_REQUEST_TARGET} characters` };
   }
+  const written = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : null;
+  if (written === "") return { ok: true, value: { kind: "branch" } };
   if (written !== null) {
     const bare = PR_NUMBER.exec(written);
     if (bare) return pullRequestNumber(Number(bare[1]), null, value);
