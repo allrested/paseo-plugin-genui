@@ -300,7 +300,8 @@ export function PullRequest({ props }: { props: Props }) {
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <ExternalLink href={pr.url}>
           <Text style={{ color: theme.colors.accent, fontSize: 13.5, fontWeight: "600" }}>
-            #{pr.number} {pr.title}
+            {pr.forge === "gitlab" ? "!" : "#"}
+            {pr.number} {pr.title}
           </Text>
         </ExternalLink>
         <Text style={{ color: theme.colors.statusSuccess, fontSize: 11.5, fontWeight: "600" }}>

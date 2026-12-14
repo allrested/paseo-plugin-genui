@@ -50,7 +50,17 @@ export type PullRequestTarget =
   /** The pull request of the checkout's current branch. */
   | { readonly kind: "branch" }
   /** A numbered pull request; `repo` is `owner/repo` (gh's default host) or `host/owner/repo`, null for the checkout's repository. */
-  | { readonly kind: "number"; readonly number: number; readonly repo: string | null };
+  | { readonly kind: "number"; readonly number: number; readonly repo: string | null }
+  /**
+   * A GitLab merge request. `project` is the full path (`group/subgroup/project`), null for the
+   * checkout's project; `host` is null unless a URL named it.
+   */
+  | {
+      readonly kind: "mergeRequest";
+      readonly number: number;
+      readonly project: string | null;
+      readonly host: string | null;
+    };
 
 /** Longest target the pull request RPC accepts. */
 export const MAX_PULL_REQUEST_TARGET = 500;
@@ -58,8 +68,14 @@ export const MAX_PULL_REQUEST_TARGET = 500;
 const PR_NUMBER = /^#?(\d{1,9})$/;
 const PR_REPO_NUMBER = /^([\w.-]+\/[\w.-]+)#(\d{1,9})$/;
 const PR_URL = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d{1,9})(?:[/?#].*)?$/i;
+const MR_NUMBER = /^!(\d{1,9})$/;
+const MR_PROJECT_NUMBER = /^([\w.-]+(?:\/[\w.-]+)+)!(\d{1,9})$/;
+const MR_URL = /^https:\/\/([\w.-]+)\/([\w.-]+(?:\/[\w.-]+)+)\/-\/merge_requests\/(\d{1,9})(?:[/?#].*)?$/i;
 
-/** `target` as written: omitted, a number (`12`, `"#12"`), `"owner/repo#12"`, or a pull request URL. */
+/**
+ * `target` as written: omitted, a number (`12`, `"#12"`), `"owner/repo#12"`, or a pull request URL;
+ * for GitLab `"!12"`, `"group/project!12"`, or a merge request URL.
+ */
 export function parsePullRequestTarget(value: unknown): Parsed<PullRequestTarget> {
   if (value === undefined || value === null) return { ok: true, value: { kind: "branch" } };
   // Measured as written, before trimming: that is the text the RPC receives.
@@ -76,6 +92,12 @@ export function parsePullRequestTarget(value: unknown): Parsed<PullRequestTarget
     const url = PR_URL.exec(written);
     // The host stays in the name, github.com too: without it gh reads GH_HOST when the daemon sets one.
     if (url) return pullRequestNumber(Number(url[3]), `${url[1]!.toLowerCase()}/${url[2]}`, value);
+    const mr = MR_NUMBER.exec(written);
+    if (mr) return mergeRequest(Number(mr[1]), null, null, value);
+    const mrScoped = MR_PROJECT_NUMBER.exec(written);
+    if (mrScoped) return mergeRequest(Number(mrScoped[2]), mrScoped[1]!, null, value);
+    const mrUrl = MR_URL.exec(written);
+    if (mrUrl) return mergeRequest(Number(mrUrl[3]), mrUrl[2]!, mrUrl[1]!.toLowerCase(), value);
   }
   return pullRequestTargetError(value);
 }
@@ -85,10 +107,20 @@ function pullRequestNumber(number: number, repo: string | null, value: unknown):
   return { ok: true, value: { kind: "number", number, repo } };
 }
 
+function mergeRequest(
+  number: number,
+  project: string | null,
+  host: string | null,
+  value: unknown,
+): Parsed<PullRequestTarget> {
+  if (number < 1) return pullRequestTargetError(value);
+  return { ok: true, value: { kind: "mergeRequest", number, project, host } };
+}
+
 function pullRequestTargetError(value: unknown): Parsed<PullRequestTarget> {
   return {
     ok: false,
-    error: `PullRequest target must be omitted, a number, "owner/repo#12" or a pull request URL, not ${JSON.stringify(value)}`,
+    error: `PullRequest target must be omitted, a number, "owner/repo#12", "group/project!12" or a pull or merge request URL, not ${JSON.stringify(value)}`,
   };
 }
 
@@ -263,6 +295,8 @@ export type PullRequestAttention =
   | "review_requested";
 
 export interface PullRequestInfo {
+  /** Set for a GitLab merge request, which is written `!12`. */
+  readonly forge?: "gitlab";
   readonly number: number;
   readonly title: string;
   readonly url: string;

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -192,5 +192,140 @@ describe("readProjectPullRequest", () => {
     dirs.push(cwd);
     const result = await readProjectPullRequest(paseoAt(cwd), "agent-not-git", { kind: "number", number: 7, repo: null });
     expect(result).toMatchObject({ ok: false, reason: "not-git" });
+  });
+});
+
+describe("readProjectPullRequest on GitLab", () => {
+  const savedPath = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = savedPath;
+  });
+
+  function paseoAt(cwd: string | null) {
+    return { agents: { ref: () => ({ current: () => (cwd === null ? null : { cwd }), refresh: async () => null }) } } as never;
+  }
+
+  /** A checkout on feature/x whose origin is `remote`. */
+  function checkout(remote: string): string {
+    const { dir, git, commit } = repo();
+    git("remote", "add", "origin", remote);
+    git("checkout", "-q", "-b", "feature/x");
+    commit("mine");
+    return dir;
+  }
+
+  /** A GitLab that knows merge request 30 of pr/utilities/pia-mcp, and records the hosts it was asked on. */
+  function gitLab() {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      urls.push(url);
+      const path = url.replace(/^https:\/\/[^/]+\/api\/v4\/projects\/pr%2Futilities%2Fpia-mcp/, "");
+      if (path === "/merge_requests?source_branch=feature%2Fx&order_by=updated_at&per_page=20") {
+        return new Response(JSON.stringify([{ iid: 30, state: "opened" }]));
+      }
+      if (path === "/merge_requests/30") {
+        return new Response(
+          JSON.stringify({ iid: 30, title: "Self-review rule", state: "opened", source_branch: "feature/x", target_branch: "master" }),
+        );
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    return { fetchImpl, urls };
+  }
+
+  /** A `gh` that fails and leaves a file behind when anything runs it. */
+  function ghTrap(): string {
+    const bin = mkdtempSync(join(tmpdir(), "genui-gh-"));
+    dirs.push(bin);
+    const ran = join(bin, "ran");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\ntouch "${ran}"\nexit 1\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${savedPath}`;
+    return ran;
+  }
+
+  const REMOTE = "git@git.example.com:pr/utilities/pia-mcp.git";
+  const access = { token: "t0ken", host: null };
+
+  it("reads the branch's merge request from the checkout's GitLab remote", async () => {
+    const { fetchImpl, urls } = gitLab();
+    const result = await readProjectPullRequest(paseoAt(checkout(REMOTE)), "agent-gl-branch", { kind: "branch" }, { access, fetchImpl });
+    expect(result).toMatchObject({
+      ok: true,
+      branch: "feature/x",
+      pullRequest: { forge: "gitlab", number: 30, title: "Self-review rule", baseRef: "master" },
+    });
+    expect(urls.every((u) => u.startsWith("https://git.example.com/api/v4/"))).toBe(true);
+  });
+
+  it("reads a bare number and !number as merge requests of that remote", async () => {
+    const dir = checkout(REMOTE);
+    for (const target of [
+      { kind: "number", number: 30, repo: null },
+      { kind: "mergeRequest", number: 30, project: null, host: null },
+      { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host: null },
+    ] as const) {
+      const { fetchImpl } = gitLab();
+      const result = await readProjectPullRequest(paseoAt(dir), "agent-gl-number", target, { access, fetchImpl });
+      expect(result, JSON.stringify(target)).toMatchObject({ ok: true, pullRequest: { number: 30 } });
+    }
+  });
+
+  it("never sends the token to a host that is neither the remote nor the configured one", async () => {
+    const { fetchImpl, urls } = gitLab();
+    const result = await readProjectPullRequest(
+      paseoAt(checkout(REMOTE)),
+      "agent-gl-foreign",
+      { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host: "evil.example" },
+      { access, fetchImpl },
+    );
+    expect(result).toEqual({
+      ok: false,
+      reason: "invalid",
+      message:
+        "evil.example is neither this workspace's git remote nor the configured GITLAB_HOST, so the GitLab token is not sent to it",
+    });
+    expect(urls).toEqual([]);
+  });
+
+  it("reads a named project without a workspace when GITLAB_HOST says where", async () => {
+    const target = { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host: null } as const;
+    const { fetchImpl, urls } = gitLab();
+    const result = await readProjectPullRequest(paseoAt(null), "agent-gl-nowhere", target, {
+      access: { token: "t0ken", host: "git.example.com" },
+      fetchImpl,
+    });
+    expect(result).toMatchObject({ ok: true, branch: null, pullRequest: { number: 30 } });
+    expect(urls[0]).toMatch(/^https:\/\/git\.example\.com\//);
+
+    const lost = await readProjectPullRequest(paseoAt(null), "agent-gl-lost", target, { access, fetchImpl: gitLab().fetchImpl });
+    expect(lost).toMatchObject({ ok: false, reason: "no-environment" });
+  });
+
+  it("says a GitLab token is missing instead of asking gh", async () => {
+    const ran = ghTrap();
+    const result = await readProjectPullRequest(
+      paseoAt(checkout(REMOTE)),
+      "agent-gl-no-token",
+      { kind: "mergeRequest", number: 30, project: null, host: null },
+      { access: null, fetchImpl: gitLab().fetchImpl },
+    );
+    expect(result).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(!result.ok && result.message).toMatch(/^No GitLab token to read git\.example\.com: /);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("keeps gh for a github.com remote, and for another host with no GitLab token", async () => {
+    for (const [remote, held] of [
+      ["git@github.com:acme/worker.git", access],
+      ["git@git.example.com:acme/worker.git", null],
+    ] as const) {
+      const ran = ghTrap();
+      const { fetchImpl, urls } = gitLab();
+      const result = await readProjectPullRequest(paseoAt(checkout(remote)), "agent-gh-still", { kind: "branch" }, { access: held, fetchImpl });
+      expect(result, remote).toMatchObject({ ok: true, pullRequest: null });
+      expect(existsSync(ran), remote).toBe(true);
+      expect(urls).toEqual([]);
+    }
   });
 });

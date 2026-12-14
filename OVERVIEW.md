@@ -4,7 +4,7 @@ Instead of replying only with plain Markdown tables or pasted command output, ag
 
 ## Setup
 
-Requires Paseo 0.14.0 or later on both the daemon and the app. Git and the GitHub CLI (`gh`) on the daemon host are optional and used only when a block includes `Changes()`, `Commits()`, or `PullRequest()`.
+Requires Paseo 0.14.0 or later on both the daemon and the app. Git and the GitHub CLI (`gh`) on the daemon host are optional and used only when a block includes `Changes()`, `Commits()`, or `PullRequest()`. On a GitLab remote, `PullRequest()` reads the merge request through GitLab's API with a token the host already holds: `GITLAB_TOKEN` or `GITLAB_PERSONAL_ACCESS_TOKEN` in the daemon's environment, or in the `env` block of `~/.claude/settings.json`. The token is sent only to the workspace's git remote host or to `GITLAB_HOST`.
 
 When automatic instructions are enabled, new agents receive the Generative UI component reference in their system prompt when created. For an existing agent, run `/genui` in the composer to send it the component reference, or `/genui-demo` to append an interactive sample block to the timeline. Open the **Gen-UI Gallery** from the sidebar or workspace panel to browse all 88 components across 10 groups with 170+ live examples and an interactive spec playground.
 
