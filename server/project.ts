@@ -34,6 +34,13 @@ import {
 } from "../shared/core/project";
 import { lastMessage } from "../shared/core/thread-activity";
 import { resolveAgentCwd } from "./data-source";
+import {
+  parseGitRemote,
+  pullRequestAttention,
+  readGitLabAccess,
+  readGitLabMergeRequest,
+  type GitLabAccess,
+} from "./gitlab";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -643,13 +650,90 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
   };
 }
 
+type GitRemote = { host: string; path: string };
+
+/**
+ * A branch or a bare number is GitLab's when the checkout's remote is: any host
+ * but github.com that this machine holds a GitLab token for, or that says so.
+ */
+function isGitLabCheckout(origin: GitRemote | null, access: GitLabAccess | null, target: PullRequestTarget): boolean {
+  if (target.kind === "number" && target.repo !== null) return false;
+  if (!origin || origin.host === "github.com") return false;
+  return access !== null || origin.host.includes("gitlab");
+}
+
+async function readGitLabPullRequest(
+  cwd: string | null,
+  origin: GitRemote | null,
+  access: GitLabAccess | null,
+  target: Exclude<PullRequestTarget, { kind: "number"; repo: string }>,
+  fetchImpl: typeof fetch | undefined,
+): Promise<PullRequestResult> {
+  const host = (target.kind === "mergeRequest" ? target.host : null) ?? origin?.host ?? access?.host ?? null;
+  const namedProject = target.kind === "mergeRequest" ? target.project : null;
+  const project = namedProject ?? (origin !== null && origin.host === host ? origin.path : null);
+  if (project === null) {
+    const number = target.kind === "branch" ? "" : ` !${target.number}`;
+    return failure(
+      "no-environment",
+      `This agent has no workspace to read merge request${number} from; name its project, as in "group/project!12"`,
+    );
+  }
+  if (host === null) {
+    return failure(
+      "no-environment",
+      `Nothing says which GitLab holds ${project}: this agent has no git workspace and GITLAB_HOST is not set`,
+    );
+  }
+  if (access === null) {
+    return failure(
+      "unavailable",
+      `No GitLab token to read ${host}: set GITLAB_TOKEN for the Paseo daemon, or GITLAB_PERSONAL_ACCESS_TOKEN in the env of ~/.claude/settings.json`,
+    );
+  }
+  // The target is written by an agent, and may come from text it read: the token goes only where the machine already uses it.
+  if (host !== origin?.host && host !== access.host) {
+    return failure(
+      "invalid",
+      `${host} is neither this workspace's git remote nor the configured GITLAB_HOST, so the GitLab token is not sent to it`,
+    );
+  }
+
+  let branch: string | null = null;
+  if (cwd && namedProject === null) {
+    const detected = await detectGitBranches(cwd);
+    if (!detected.ok) return detected;
+    branch = detected.branch;
+  }
+  if (target.kind === "branch" && branch === null) {
+    return { ok: true, branch: null, pullRequest: null, fetchedAt: Date.now() };
+  }
+  const where = { host, project, token: access.token };
+  const result = await readGitLabMergeRequest(
+    target.kind === "branch" ? { ...where, branch: branch! } : { ...where, number: target.number },
+    fetchImpl,
+  );
+  if (!result.ok) return result;
+  return { ok: true, branch, pullRequest: result.pullRequest, fetchedAt: Date.now() };
+}
+
 export async function readProjectPullRequest(
   paseo: PaseoApi,
   agentId: string,
   target: PullRequestTarget = { kind: "branch" },
+  /** What the GitLab reader uses; tests replace it. */
+  gitlab: { readonly access?: GitLabAccess | null; readonly fetchImpl?: typeof fetch } = {},
 ): Promise<PullRequestResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoPullRequest();
   const cwd = await resolveAgentCwd(paseo, agentId);
+  const remote = cwd ? await runGit(cwd, ["remote", "get-url", "origin"]) : null;
+  const origin = remote?.ok ? parseGitRemote(remote.stdout) : null;
+  const access = "access" in gitlab ? (gitlab.access ?? null) : readGitLabAccess();
+  if (target.kind === "mergeRequest") return readGitLabPullRequest(cwd, origin, access, target, gitlab.fetchImpl);
+  if (isGitLabCheckout(origin, access, target)) {
+    const local = target.kind === "branch" ? target : { ...target, repo: null };
+    return readGitLabPullRequest(cwd, origin, access, local, gitlab.fetchImpl);
+  }
   // A target that names its repository needs no checkout: gh reads it from anywhere.
   const named = target.kind === "number" && target.repo !== null;
   if (!cwd && target.kind === "branch") return demoPullRequest();
@@ -727,22 +811,7 @@ export async function readProjectPullRequest(
           : mergeStatus === "BLOCKED"
             ? "blocked"
             : "unknown";
-    const attention: PullRequestInfo["attention"] =
-      state === "merged"
-        ? "merged"
-        : state === "closed"
-          ? "closed"
-          : state === "draft"
-            ? "draft"
-            : mergeability === "conflicts"
-              ? "conflicts"
-              : checksState === "failing"
-                ? "checks_failed"
-                : reviewState === "changes_requested"
-                  ? "changes_requested"
-                  : reviewState === "approved" && checksState === "passing"
-                    ? "ready_to_merge"
-                    : "review_requested";
+    const attention = pullRequestAttention({ state, mergeability, checks: checksState, review: reviewState });
 
     return {
       ok: true,

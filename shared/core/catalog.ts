@@ -497,7 +497,7 @@ export const COMPONENTS = {
     group: "Project",
     params: [{ name: "target", kind: "string", optional: true }],
     summary:
-      'a pull request: state, checks, review; target: omit for this branch\'s, or a number, "owner/repo#12" or a PR URL for another one',
+      'a pull request or GitLab merge request: state, checks, review; target: omit for this branch\'s, or a number, "owner/repo#12", "group/project!12" or its URL for another one',
   },
   Threads: {
     group: "Project",

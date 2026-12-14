@@ -72,3 +72,51 @@ describe("parsePullRequestTarget", () => {
     }
   });
 });
+
+describe("parsePullRequestTarget, GitLab merge requests", () => {
+  it("reads !number as a merge request of the checkout's project", () => {
+    for (const value of ["!30", " !30 "]) {
+      expect(parsePullRequestTarget(value)).toEqual({
+        ok: true,
+        value: { kind: "mergeRequest", number: 30, project: null, host: null },
+      });
+    }
+  });
+
+  it("reads group/project!number, subgroups included", () => {
+    expect(parsePullRequestTarget("pr/utilities/pia-mcp!30")).toEqual({
+      ok: true,
+      value: { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host: null },
+    });
+    expect(parsePullRequestTarget("acme/worker!6")).toEqual({
+      ok: true,
+      value: { kind: "mergeRequest", number: 6, project: "acme/worker", host: null },
+    });
+  });
+
+  it("reads a merge request URL, keeping its host", () => {
+    for (const value of [
+      "https://Git.Example.com/pr/utilities/pia-mcp/-/merge_requests/30",
+      "https://git.example.com/pr/utilities/pia-mcp/-/merge_requests/30/diffs",
+      "https://git.example.com/pr/utilities/pia-mcp/-/merge_requests/30#note_1",
+    ]) {
+      expect(parsePullRequestTarget(value)).toEqual({
+        ok: true,
+        value: { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host: "git.example.com" },
+      });
+    }
+  });
+
+  it("refuses a merge request it cannot name", () => {
+    for (const value of [
+      "!0",
+      "pia-mcp!30",
+      "acme/worker!0",
+      "http://git.example.com/acme/worker/-/merge_requests/3",
+      "https://git.example.com/acme/worker/-/issues/3",
+      "https://git.example.com/acme/worker/-/merge_requests/3 x",
+    ]) {
+      expect(parsePullRequestTarget(value).ok, JSON.stringify(value)).toBe(false);
+    }
+  });
+});
