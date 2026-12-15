@@ -297,14 +297,17 @@ export function PullRequest({ props }: { props: Props }) {
         gap: 6,
       }}
     >
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <ExternalLink href={pr.url}>
-          <Text style={{ color: theme.colors.accent, fontSize: 13.5, fontWeight: "600" }}>
-            {pr.forge === "gitlab" ? "!" : "#"}
-            {pr.number} {pr.title}
-          </Text>
-        </ExternalLink>
-        <Text style={{ color: theme.colors.statusSuccess, fontSize: 11.5, fontWeight: "600" }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+        {/* The link has no style of its own: this box is what lets a long title wrap inside the card. */}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <ExternalLink href={pr.url}>
+            <Text numberOfLines={2} style={{ color: theme.colors.accent, fontSize: 13.5, fontWeight: "600" }}>
+              {pr.forge === "gitlab" ? "!" : "#"}
+              {pr.number} {pr.title}
+            </Text>
+          </ExternalLink>
+        </View>
+        <Text style={{ color: theme.colors.statusSuccess, fontSize: 11.5, fontWeight: "600", flexShrink: 0 }}>
           {pr.state}
         </Text>
       </View>
