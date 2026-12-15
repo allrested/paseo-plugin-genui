@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseGitRemote, readGitLabAccess, readGitLabMergeRequest } from "./gitlab";
+import { parseGitRemote, readGitLabAccess, readGitLabMergeRequest, readWorkspaceGitLabHost } from "./gitlab";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -73,6 +73,27 @@ describe("readGitLabAccess", () => {
     mkdirSync(join(home, ".claude"));
     writeFileSync(join(home, ".claude", "settings.json"), "{not json");
     expect(readGitLabAccess({}, home)).toBeNull();
+  });
+});
+
+describe("readWorkspaceGitLabHost", () => {
+  it("reads the host from the nearest .mcp.json, from a folder below it too", () => {
+    const root = mkdtempSync(join(tmpdir(), "genui-ws-"));
+    dirs.push(root);
+    mkdirSync(join(root, "a", "b"), { recursive: true });
+    writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { gl: { env: { GITLAB_HOST: "Git.Example.com" } } } }));
+    expect(readWorkspaceGitLabHost(root)).toBe("git.example.com");
+    expect(readWorkspaceGitLabHost(join(root, "a", "b"))).toBe("git.example.com");
+  });
+
+  it("reads none from a config without one, or that is not JSON", () => {
+    const root = mkdtempSync(join(tmpdir(), "genui-ws-"));
+    dirs.push(root);
+    expect(readWorkspaceGitLabHost(root)).toBeNull();
+    writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { a: { command: "x" }, b: null, c: { env: { GITLAB_API_URL: "nope" } } } }));
+    expect(readWorkspaceGitLabHost(root)).toBeNull();
+    writeFileSync(join(root, ".mcp.json"), "{not json");
+    expect(readWorkspaceGitLabHost(root)).toBeNull();
   });
 });
 
