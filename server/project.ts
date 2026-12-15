@@ -39,6 +39,7 @@ import {
   pullRequestAttention,
   readGitLabAccess,
   readGitLabMergeRequest,
+  readWorkspaceGitLabHost,
   type GitLabAccess,
 } from "./gitlab";
 
@@ -682,7 +683,7 @@ async function readGitLabPullRequest(
   if (host === null) {
     return failure(
       "no-environment",
-      `Nothing says which GitLab holds ${project}: this agent has no git workspace and GITLAB_HOST is not set`,
+      `Nothing says which GitLab holds ${project}: this agent's workspace has no git remote, and neither GITLAB_HOST nor a .mcp.json names one`,
     );
   }
   if (access === null) {
@@ -695,7 +696,7 @@ async function readGitLabPullRequest(
   if (host !== origin?.host && host !== access.host) {
     return failure(
       "invalid",
-      `${host} is neither this workspace's git remote nor the configured GITLAB_HOST, so the GitLab token is not sent to it`,
+      `${host} is neither this workspace's git remote nor the GitLab that GITLAB_HOST or its .mcp.json names, so the GitLab token is not sent to it`,
     );
   }
 
@@ -728,7 +729,9 @@ export async function readProjectPullRequest(
   const cwd = await resolveAgentCwd(paseo, agentId);
   const remote = cwd ? await runGit(cwd, ["remote", "get-url", "origin"]) : null;
   const origin = remote?.ok ? parseGitRemote(remote.stdout) : null;
-  const access = "access" in gitlab ? (gitlab.access ?? null) : readGitLabAccess();
+  const held = "access" in gitlab ? (gitlab.access ?? null) : readGitLabAccess();
+  // A token that names no host takes the one the workspace's MCP setup names.
+  const access = held && held.host === null && cwd ? { ...held, host: readWorkspaceGitLabHost(cwd) } : held;
   if (target.kind === "mergeRequest") return readGitLabPullRequest(cwd, origin, access, target, gitlab.fetchImpl);
   if (isGitLabCheckout(origin, access, target)) {
     const local = target.kind === "branch" ? target : { ...target, repo: null };

@@ -4,7 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ProjectFailure, PullRequestInfo } from "../shared/core/project";
 
 /** The host and project path of a git remote URL; null for a local path. */
@@ -26,18 +26,44 @@ export interface GitLabAccess {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/** The GitLab host an env block names: GITLAB_HOST, or the host of GITLAB_API_URL. */
+function hostFrom(env: Env): string | null {
+  const host = typeof env.GITLAB_HOST === "string" ? env.GITLAB_HOST.trim().toLowerCase() : "";
+  if (host !== "") return host;
+  if (typeof env.GITLAB_API_URL !== "string") return null;
+  try {
+    return new URL(env.GITLAB_API_URL).hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
 function accessFrom(env: Env): GitLabAccess | null {
   const token = env.GITLAB_TOKEN?.trim() || env.GITLAB_PERSONAL_ACCESS_TOKEN?.trim();
   if (!token) return null;
-  let host: string | null = env.GITLAB_HOST?.trim().toLowerCase() || null;
-  if (host === null && env.GITLAB_API_URL) {
+  return { token, host: hostFrom(env) };
+}
+
+/**
+ * The GitLab host the workspace's MCP setup talks to: the first server in the
+ * nearest `.mcp.json`, from `cwd` upwards, whose env names one. A workspace that
+ * is a folder of checkouts has no git remote of its own, and this is where its
+ * GitLab is written down.
+ */
+export function readWorkspaceGitLabHost(cwd: string): string | null {
+  for (let dir = cwd; ; dir = dirname(dir)) {
     try {
-      host = new URL(env.GITLAB_API_URL).hostname.toLowerCase();
+      const config = JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8")) as { mcpServers?: unknown };
+      const servers = typeof config.mcpServers === "object" && config.mcpServers !== null ? config.mcpServers : {};
+      for (const server of Object.values(servers) as { env?: unknown }[]) {
+        const host = typeof server?.env === "object" && server.env !== null ? hostFrom(server.env as Env) : null;
+        if (host !== null) return host;
+      }
     } catch {
-      host = null;
+      // No .mcp.json here, or not JSON: look further up.
     }
+    if (dirname(dir) === dir) return null;
   }
-  return { token, host };
 }
 
 /**

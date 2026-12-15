@@ -283,7 +283,7 @@ describe("readProjectPullRequest on GitLab", () => {
       ok: false,
       reason: "invalid",
       message:
-        "evil.example is neither this workspace's git remote nor the configured GITLAB_HOST, so the GitLab token is not sent to it",
+        "evil.example is neither this workspace's git remote nor the GitLab that GITLAB_HOST or its .mcp.json names, so the GitLab token is not sent to it",
     });
     expect(urls).toEqual([]);
   });
@@ -300,6 +300,32 @@ describe("readProjectPullRequest on GitLab", () => {
 
     const lost = await readProjectPullRequest(paseoAt(null), "agent-gl-lost", target, { access, fetchImpl: gitLab().fetchImpl });
     expect(lost).toMatchObject({ ok: false, reason: "no-environment" });
+  });
+
+  it("takes the host from the workspace's .mcp.json when the workspace is a folder of checkouts", async () => {
+    const root = mkdtempSync(join(tmpdir(), "genui-root-"));
+    dirs.push(root);
+    writeFileSync(
+      join(root, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: "docs" },
+          gitlab: { command: "sh", env: { GITLAB_API_URL: "https://Git.Example.com/api/v4" } },
+        },
+      }),
+    );
+    for (const host of ["git.example.com", null]) {
+      const { fetchImpl, urls } = gitLab();
+      const target = { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host } as const;
+      const result = await readProjectPullRequest(paseoAt(root), "agent-gl-root", target, { access, fetchImpl });
+      expect(result, String(host)).toMatchObject({ ok: true, branch: null, pullRequest: { number: 30 } });
+      expect(urls[0]).toMatch(/^https:\/\/git\.example\.com\//);
+    }
+    const { fetchImpl, urls } = gitLab();
+    const foreign = { kind: "mergeRequest", number: 30, project: "pr/utilities/pia-mcp", host: "evil.example" } as const;
+    const refused = await readProjectPullRequest(paseoAt(root), "agent-gl-root-foreign", foreign, { access, fetchImpl });
+    expect(refused).toMatchObject({ ok: false, reason: "invalid" });
+    expect(urls).toEqual([]);
   });
 
   it("says a GitLab token is missing instead of asking gh", async () => {
